@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import {createFakeDb} from './helpers/fake-prisma';
-import {regenerateAssignedMatches} from '../scripts/lib/manual-match-post.mjs';
+import {isCurrentLivePhotoAvailable,regenerateAssignedMatches,sendRequestedLiveMatch} from '../scripts/lib/manual-match-post.mjs';
 function setup(){
  const db=createFakeDb({now:100});
  db.tables.user.push({id:'u1',botToken:'test',botId:'1'});
@@ -50,5 +50,56 @@ describe('manual background regeneration',()=>{
   const f=setup(),lease={acquire:vi.fn(async()=>null),close:vi.fn(async()=>{})};
   expect(await f.run({receiptLeaseFactory:vi.fn(async()=>lease)})).toMatchObject({sent:0,failed:1});
   expect(f.renderPost).not.toHaveBeenCalled();expect(f.tg.sendDocument).not.toHaveBeenCalled();expect(lease.close).toHaveBeenCalledOnce();
+ });
+});
+
+describe('on-demand current live match photo',()=>{
+ it('is available after 107 minutes from kickoff only with a fresh live score',()=>{
+  const now=Date.now(),match={kickoff:new Date(now-108*60_000),statusShort:'2H',elapsedMinutes:88,homeScore:2,awayScore:1,lastCheckedAt:new Date(now-60_000)};
+  expect(isCurrentLivePhotoAvailable(match,now)).toBe(true);
+  expect(isCurrentLivePhotoAvailable({...match,kickoff:new Date(now-106*60_000)},now)).toBe(false);
+  expect(isCurrentLivePhotoAvailable({...match,statusShort:'FT'},now)).toBe(false);
+  expect(isCurrentLivePhotoAvailable({...match,lastCheckedAt:new Date(now-4*60_000)},now)).toBe(false);
+ });
+
+ it('fetches current events per request, renders the stored score and leaves automatic delivery state unchanged',async()=>{
+  const f=setup(),now=Date.now(),match=f.db.tables.match[0],selection=f.db.tables.selection[0];
+  Object.assign(match,{kickoff:new Date(now-108*60_000),statusShort:'2H',elapsedMinutes:88,extraMinutes:null,lastCheckedAt:new Date(now-30_000),homeScore:2,awayScore:1});
+  selection.status='SELECTED';selection.backgroundPath='current-bg.png';
+  const before=structuredClone(selection),fetchEvents=vi.fn(async()=>[
+    {type:'Goal',detail:'Normal Goal',comments:null,time:{elapsed:80,extra:null},player:{id:7,name:'Dani Olmo Carvajal'},team:{id:26,name:'A'}},
+    {type:'Goal',detail:'Normal Goal',comments:null,time:{elapsed:89,extra:null},player:{id:8,name:'Future Scorer'},team:{id:26,name:'A'}},
+  ]);
+  const args={prisma:f.db.prisma,userId:'u1',fixtureId:1,
+    scope:{botId:'1',connectionToken:'test',memberVersion:undefined,identity:{chatId:'101',telegramUserId:'101'}},
+    tg:f.tg,renderPost:f.renderPost,brandLookFields:async()=>({page_name:'Page',template:'classic'}),fetchEvents,
+    downloadBackground:vi.fn(),fileExists:async()=>true,defaultBackground:'data:image/png;base64,AA==',
+    cleanupMatchArtifacts:f.cleanupMatchArtifacts,cleanupMatchHtml:f.cleanupMatchHtml,now:()=>now};
+  expect(await sendRequestedLiveMatch(args)).toMatchObject({sent:true,elapsed:88});
+  expect(await sendRequestedLiveMatch(args)).toMatchObject({sent:true,elapsed:88});
+  expect(fetchEvents).toHaveBeenCalledTimes(2);
+  expect(f.renderPost.mock.calls[0][0]).toMatchObject({background_path:'current-bg.png',home_score:2,away_score:1});
+  expect(f.renderPost.mock.calls[0][0].home_events_html).toContain('D. Olmo');
+  expect(f.renderPost.mock.calls[0][0].home_events_html).not.toContain('Future Scorer');
+  expect(f.tg.sendDocument).toHaveBeenCalledTimes(2);
+  expect(f.db.tables.selection[0]).toEqual(before);
+ });
+
+ it('does not request events unless the match is selected and eligible',async()=>{
+  const f=setup(),now=Date.now(),fetchEvents=vi.fn();f.db.tables.selection[0].status='SELECTED';Object.assign(f.db.tables.match[0],{kickoff:new Date(now-108*60_000),statusShort:'2H',elapsedMinutes:88,homeScore:2,awayScore:1,lastCheckedAt:new Date(now)});
+  const args={prisma:f.db.prisma,userId:'u1',fixtureId:1,scope:{botId:'1',connectionToken:'test',identity:{chatId:'101',telegramUserId:'101'}},tg:f.tg,renderPost:f.renderPost,brandLookFields:async()=>({}),fetchEvents,downloadBackground:vi.fn(),fileExists:async()=>false,defaultBackground:'data:image/png;base64,AA=='};
+  expect(await sendRequestedLiveMatch({...args,fixtureId:2})).toMatchObject({reason:'not-selected'});
+  f.db.tables.match[0].kickoff=new Date(now-106*60_000);
+  expect(await sendRequestedLiveMatch(args)).toMatchObject({reason:'not-ready'});
+  expect(fetchEvents).not.toHaveBeenCalled();expect(f.renderPost).not.toHaveBeenCalled();
+ });
+
+ it('requires the previously assigned photo for the get photo request flow',async()=>{
+  const f=setup(),now=Date.now(),fetchEvents=vi.fn();f.db.tables.selection[0].status='SELECTED';f.db.tables.selection[0].backgroundPath=null;
+  Object.assign(f.db.tables.match[0],{kickoff:new Date(now-108*60_000),statusShort:'2H',elapsedMinutes:88,homeScore:2,awayScore:1,lastCheckedAt:new Date(now)});
+  const result=await sendRequestedLiveMatch({prisma:f.db.prisma,userId:'u1',fixtureId:1,scope:{botId:'1',connectionToken:'test',identity:{chatId:'101',telegramUserId:'101'}},
+    tg:f.tg,renderPost:f.renderPost,brandLookFields:async()=>({}),fetchEvents,downloadBackground:vi.fn(),fileExists:async()=>false,
+    defaultBackground:'data:image/png;base64,AA==',requireAssignedBackground:true});
+  expect(result).toEqual({reason:'no-background'});expect(fetchEvents).not.toHaveBeenCalled();expect(f.renderPost).not.toHaveBeenCalled();
  });
 });

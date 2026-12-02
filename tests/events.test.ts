@@ -45,6 +45,16 @@ describe("buildEventsHtml: scorers", () => {
     expect(run([goal(5, "Alpha FC", { player: "Neymar" })]).home_events_html).toContain(">Neymar<");
   });
 
+  it("uses the requested short display name for Dani Olmo", () => {
+    expect(run([goal(5, "Alpha FC", { player: "Dani Olmo Carvajal" })]).home_events_html).toContain(">D. Olmo<");
+  });
+
+  it("displays Raphinha by his known name rather than the provider's expanded surname", () => {
+    for (const player of ["Raphinha Dias Belloli", "Raphael Dias Belloli", "R. Dias Belloli"]) {
+      expect(run([goal(5, "Alpha FC", { player })]).home_events_html).toContain(">Raphinha<");
+    }
+  });
+
   it("shows added time as 90+3 and lists goals in time order whatever order the API sent them", () => {
     const r = run([goal(90, "Alpha FC", { extra: 3, id: 2, player: "B Two" }), goal(10, "Alpha FC", { id: 1, player: "A One" }), goal(90, "Alpha FC", { id: 3, player: "C Three" })]);
     const minutes = [...r.home_events_html.matchAll(/class="minute">([^<]+)</g)].map((m) => m[1]);

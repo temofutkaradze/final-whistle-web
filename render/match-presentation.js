@@ -63,7 +63,7 @@ function applyMatchPresentation(html, {leagueId, homeTeamId, awayTeamId, templat
   // Classic/Panel already contain lines. Frame/Stripe use the same marker and
   // receive matching competition lines without changing their anchor geometry.
   if (!html.includes('class="league-line"')) {
-    const left = accents?.left ?? 'rgba(255, 255, 255, 0.45)';
+    const left = marker.established ? '#FFFFFF' : (accents?.left ?? 'rgba(255, 255, 255, 0.45)');
     const right = marker.established ? '#FFFFFF' : (accents?.right ?? left);
     css += `.league-logo-wrapper{position:relative}.league-logo-wrapper:before,.league-logo-wrapper:after{content:"";position:absolute;top:calc(50% - 1px);width:350px;height:2px}`;
     css += `.league-logo-wrapper:before{right:calc(50% + 100px);background:${left}}.league-logo-wrapper:after{left:calc(50% + 100px);background:${right}}`;

@@ -51,7 +51,7 @@ describe('Large Headline Telegram layout selection',()=>{
 
   it('Automatic asks for text and uses the Variant D defaults',()=>{
     const selected=startLarge();const mode=editorialTransition({text:'Automatic'},selected.pending,NOW+2)!;
-    expect(mode).toMatchObject({pending:{step:'headline',layoutMode:'automatic'},reply:'Enter the headline. Use *words* for yellow highlights.'});
+    expect(mode).toMatchObject({pending:{step:'headline',layoutMode:'automatic'},reply:'Enter the headline. Use *words* for yellow and ^words^ for red.'});
     const result=editorialTransition({text:'FIRST LINE\nSECOND LINE'},mode.pending,NOW+3)!;
     expect(result).toMatchObject({job:{editorial:{template:'large-headline',layoutMode:'automatic',headline:'FIRST LINE\nSECOND LINE'}}});
     const job=(result as {job?:Job}).job!;

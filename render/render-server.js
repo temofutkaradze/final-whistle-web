@@ -434,6 +434,7 @@ const server = http.createServer(async (req,res) => {
         background_info: backgroundInfo,
       }));
   }catch(err){
+    if(req.url==='/render-news')console.error(`[render ${requestId}] News request failed: ${String(err?.message??err).split('\n')[0]}`);
     if(res.destroyed)return;
     const status=controller.signal.aborted?504:err.statusCode??(err instanceof SyntaxError?400:500);
     res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify({error:status<500?'Render request rejected':'Rendering failed'}));

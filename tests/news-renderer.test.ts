@@ -18,23 +18,34 @@ const root=resolve(__dirname,'..');
 const secret='isolated-news-render-test-key';
 let child:ChildProcess;
 let port:number;
+let rendererLog='';
+let newsDiagnosticPrinted=false;
 let background:Buffer;
 let secondary:Buffer;
 const outputs=new Set<string>();
 const pause=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const auth={'content-type':'application/json','x-news-render-secret':secret};
-async function post(body:unknown){return fetch(`http://127.0.0.1:${port}/render-news`,{method:'POST',headers:auth,body:JSON.stringify(body),signal:AbortSignal.timeout(60_000)});}
+async function post(body:unknown){
+  const response=await fetch(`http://127.0.0.1:${port}/render-news`,{method:'POST',headers:auth,body:JSON.stringify(body),signal:AbortSignal.timeout(60_000)});
+  if(response.status>=500&&!newsDiagnosticPrinted){
+    newsDiagnosticPrinted=true;
+    let line=rendererLog.split(/\r?\n/).find(value=>value.includes('News request failed:')||value.includes('[news render]'));
+    if(!line){await pause(25);line=rendererLog.split(/\r?\n/).find(value=>value.includes('News request failed:')||value.includes('[news render]'));}
+    if(line)console.error('[News renderer diagnostic]',line.replaceAll(secret,'[REDACTED]'));
+  }
+  return response;
+}
 
 beforeAll(async()=>{
   ({background,secondary}=await newsPreviewImages());
   port=await new Promise<number>((res,rej)=>{const s=createServer();s.on('error',rej);s.listen(0,'127.0.0.1',()=>{const p=(s.address() as {port:number}).port;s.close(()=>res(p));});});
   child=spawn(process.execPath,[resolve(root,'render/render-server.js')],{cwd:root,env:{...process.env,RENDER_PORT:String(port),NEWS_RENDER_SECRET:secret,DATABASE_URL:'postgresql://unused:unused@127.0.0.1:1/unused'}});
-  let log='';child.stdout?.on('data',d=>{log+=d;});child.stderr?.on('data',d=>{log+=d;});
+  child.stdout?.on('data',d=>{rendererLog+=d;});child.stderr?.on('data',d=>{rendererLog+=d;});
   const started=Date.now();
   while(true){
-    if(child.exitCode!==null)throw new Error('Isolated test renderer exited: '+log);
+    if(child.exitCode!==null)throw new Error('Isolated test renderer exited: '+rendererLog);
     try{const r=await fetch(`http://127.0.0.1:${port}/news-health`,{headers:auth,signal:AbortSignal.timeout(1000)});if(r.ok)break;}catch{}
-    if(Date.now()-started>45_000)throw new Error('Isolated renderer startup timed out: '+log);
+    if(Date.now()-started>45_000)throw new Error('Isolated renderer startup timed out: '+rendererLog);
     await pause(150);
   }
 },60_000);

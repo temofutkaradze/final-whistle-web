@@ -1,6 +1,8 @@
 // Types for the plain .mjs files of the bot and the worker, so the tests can import them with full type checking.
 declare module "*/scripts/lib/manual-match-post.mjs" {
  export function regenerateAssignedMatches(deps:any):Promise<{sent:number;unavailable:number;failed:number}>;
+ export function isCurrentLivePhotoAvailable(match:any,now?:number):boolean;
+ export function sendRequestedLiveMatch(deps:any):Promise<{sent?:boolean;reason?:string;elapsed?:number;extra?:number}>;
 }
 
 declare module "*/scripts/lib/events.mjs" {

@@ -23,10 +23,10 @@ const stop=()=>{stopping=true;for(const entry of running.values())entry.stop=tru
 for(const signal of ["SIGINT","SIGTERM"])process.on(signal,stop);
 import { makeTelegram, matchImageUpload } from "./lib/telegram.mjs";
 import { decryptSecret } from "./lib/crypto.mjs";
-import { BACKGROUND_DIR, renderPost, brandLookFields } from "./lib/render.mjs";
-import {regenerateAssignedMatches} from './lib/manual-match-post.mjs';
+import { BACKGROUND_DIR, DEFAULT_BACKGROUND, downloadBackground, fileExists, renderPost, brandLookFields } from "./lib/render.mjs";
+import {isCurrentLivePhotoAvailable,regenerateAssignedMatches,sendRequestedLiveMatch} from './lib/manual-match-post.mjs';
 import {cleanupDeliveredMatchArtifacts,cleanupMatchHtmlAfterRender} from './lib/storage-maintenance.mjs';
-import { ensureDay, formatKickoff, localDayRange } from "./lib/football.mjs";
+import { ensureDay, fetchEvents, formatKickoff, localDayRange } from "./lib/football.mjs";
 import { listAvailableMatches, filterMatchList, matchVisibilityWhere } from "./lib/match-list.mjs";
 import { MAX_AGE_HOURS } from "./lib/config.mjs";
 import { runPoller, shouldRestart } from "./lib/poller.mjs";
@@ -41,7 +41,9 @@ const HELP =
   "How it works:\n" +
   "1. /matches shows today's matches plus cached kickoffs from the last 4 hours. Tap the ones you want a post for.\n" +
   "2. Send a background image (best as a file, so it is not compressed).\n" +
-  "3. An observed live 90+ checkpoint may arrive first; the Full Time post follows automatically.\n\n" +
+  "3. An observed live 90+ checkpoint may arrive first; the Full Time post follows automatically.\n" +
+  "4. After 107 minutes from kickoff, refresh /matches and tap Send current photo on a selected live match to request the latest result.\n\n" +
+  "5. Send get photo to choose from your selected matches that already have a saved background.\n\n" +
   "Tip: type a team name (e.g. Barcelona) to search today's matches.";
 
 const matchButton = (m, selected) => [
@@ -97,8 +99,33 @@ async function sendMatchList(ctx, chatId, user, search) {
   }
   if(!await findUser(ctx,chatId))return;
   const chosen = await selectedIds(user.id, matches.map((m) => m.fixtureId),prisma);
+  const now=Date.now(),keyboard=[];
+  for(const match of matches){
+    const selected=chosen.has(match.fixtureId);
+    keyboard.push(matchButton(match,selected));
+    if(selected&&isCurrentLivePhotoAvailable(match,now))keyboard.push([{text:'Send current photo',callback_data:`current:${match.fixtureId}`}]);
+  }
   await tg.sendMessage(chatId, search ? "Found:" : "Pick the matches you want a post for (tap again to remove).", {
-    reply_markup: { inline_keyboard: matches.map((m) => matchButton(m, chosen.has(m.fixtureId))) },
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function sendCurrentPhotoMatches(ctx,chatId,user){
+  const prisma=ctx.database??database,now=Date.now();
+  const selections=await prisma.selection.findMany({where:{userId:user.id,status:'SELECTED'},include:{match:true},orderBy:{createdAt:'asc'}});
+  const eligible=[];
+  for(const selection of selections){
+    if(!selection.backgroundPath||!isCurrentLivePhotoAvailable(selection.match,now))continue;
+    if(await fileExists(selection.backgroundPath))eligible.push(selection);
+  }
+  if(!eligible.length){
+    await ctx.tg.sendMessage(chatId,'No selected live matches with a saved background are ready. This option appears after 107 minutes from kickoff while the match is live.');
+    return;
+  }
+  if(!await findUser(ctx,chatId))return;
+  const matches=eligible.slice(0,MAX_BUTTONS);
+  await ctx.tg.sendMessage(chatId,'Choose a selected match for your current result photo:',{
+    reply_markup:{inline_keyboard:matches.map(({match})=>[{text:`${match.homeTeam} ${match.homeScore}-${match.awayScore} ${match.awayTeam} (${match.elapsedMinutes}')`,callback_data:`getphoto:${match.fixtureId}`}])},
   });
 }
 
@@ -171,18 +198,46 @@ async function handleCallback(ctx, cb) {
     // Update the tick marks in the message that was tapped.
     const kb = cb.message?.reply_markup?.inline_keyboard;
     if (kb) {
-      const updated = kb.map((row) =>
+      let updated = kb.map((row) =>
         row.map((b) => {
           if (b.callback_data !== cb.data) return b;
           const clean = b.text.replace(/^(✅|⚽)\s*/, "");
           return { ...b, text: `${nowSelected ? "✅" : "⚽"} ${clean}` };
         }),
       );
+      if(!nowSelected)updated=updated.filter(row=>!row.some(b=>b.callback_data===`current:${fixtureId}`));
+      else if(!updated.some(row=>row.some(b=>b.callback_data===`current:${fixtureId}`))){
+        const match=await prisma.match.findUnique({where:{fixtureId}});
+        if(isCurrentLivePhotoAvailable(match))updated.push([{text:'Send current photo',callback_data:`current:${fixtureId}`}]);
+      }
       await tg.api("editMessageReplyMarkup", {
         chat_id: chatId,
         message_id: cb.message.message_id,
         reply_markup: { inline_keyboard: updated },
       });
+    }
+    return;
+  }
+
+  if(kind==='current'||kind==='getphoto'){
+    const fixtureId=Number(arg);
+    const button=cb.message?.reply_markup?.inline_keyboard?.flat()?.find(b=>b.callback_data===cb.data);
+    if(!button||!Number.isSafeInteger(fixtureId))return answer('This option is out of date. Send /matches to refresh the list.');
+    await answer('Preparing the current result photo…');
+    try{
+      const result=await sendRequestedLiveMatch({prisma,userId:user.id,fixtureId,
+        scope:{botId:ctx.botId,connectionToken:ctx.connectionToken,memberVersion:ctx.memberVersion,identity:{chatId,telegramUserId:chatId}},
+        tg,renderPost,brandLookFields,fetchEvents,downloadBackground,fileExists,defaultBackground:DEFAULT_BACKGROUND,
+        requireAssignedBackground:kind==='getphoto',
+        cleanupMatchArtifacts:cleanupDeliveredMatchArtifacts,cleanupMatchHtml:cleanupMatchHtmlAfterRender,
+        isActive:()=>!stopping&&Boolean(managerLock?.active())});
+      if(result.reason==='not-selected')await tg.sendMessage(chatId,'Select this match first, then refresh /matches.');
+      else if(result.reason==='not-ready')await tg.sendMessage(chatId,'A current photo is available after 107 minutes from kickoff while the match is live and its latest status is fresh. Refresh /matches and try again.');
+      else if(result.reason==='no-background')await tg.sendMessage(chatId,'The saved match background is no longer available. Send the photo again and assign it to this match.');
+      else if(result.reason==='revoked')await tg.sendMessage(chatId,'Match access is no longer available.');
+    }catch(error){
+      console.error(`[current result] fixture ${fixtureId}: ${logging.redact(error?.message??error)}`);
+      await tg.sendMessage(chatId,'Could not generate the current photo. Please try again shortly.');
     }
     return;
   }
@@ -230,6 +285,7 @@ async function handleAuthorized(ctx, update) {
   if (!user) return handleStart(ctx, chatId);
 
   if (/^\/matches\b/i.test(text)) return sendMatchList(ctx, chatId, user, null);
+  if (/^get\s+photo$/i.test(text)) return sendCurrentPhotoMatches(ctx,chatId,user);
   if (text.startsWith("/")) return ctx.tg.sendMessage(chatId, HELP);
   return sendMatchList(ctx, chatId, user, text.toLowerCase());
 }

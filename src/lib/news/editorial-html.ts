@@ -1,7 +1,8 @@
 import type {Job} from './parse.ts';
 import {EDITORIAL_TEMPLATES,LARGE_HEADLINE_DEFAULT_OFFSET,LARGE_HEADLINE_MIN_OFFSET,LARGE_HEADLINE_MAX_OFFSET} from './editorial.ts';
+import {highlightNewsText} from './text-highlights.ts';
 const escape=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-const highlighted=(value:string)=>value.split('*').map((part,index)=>index%2?`<span class="yellow">${escape(part)}</span>`:escape(part)).join('');
+const highlighted=(value:string)=>highlightNewsText(value,escape);
 
 /** Uses the existing News capture/export path, full-source RGB and bundled fonts. */
 export function buildEditorialHtml(job:Job,background:string,fonts:string){
@@ -28,7 +29,7 @@ ${fonts}
 .shade{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,0) 42%,rgba(0,0,0,.08) 53%,rgba(0,0,0,.32) 65%,rgba(0,0,0,.68) 77%,rgba(0,0,0,.92) 90%,#000 100%)}
 .copy{position:absolute;left:${copyInset}px;right:${copyInset}px;bottom:${bottomOffset}px;text-align:center;display:flex;flex-direction:column;align-items:center}
 #headline{width:100%;font:400 ${subtitle?80:94}px/1.04 Anton,'League Gothic',Impact,sans-serif;text-transform:uppercase;${manual?'white-space:pre;overflow-wrap:normal;':'white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:balance;'}color:#fff;-webkit-text-stroke:0}
-.yellow{color:#ffff00}#subtitle{width:100%;margin-top:32px;font:400 39px/1.2 Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;color:#fff;text-wrap:balance}
+.yellow{color:#ffff00}.red{color:#e52d32}#subtitle{width:100%;margin-top:32px;font:400 39px/1.2 Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;color:#fff;text-wrap:balance}
 .frame{position:absolute;left:64px;right:64px;bottom:92px;height:244px;border:3px solid ${color};border-top:0;display:flex;align-items:center;justify-content:center;padding:40px 32px 22px}
 .label-row{position:absolute;left:-3px;right:-3px;top:0;transform:translateY(-50%);display:flex;align-items:center;gap:22px}
 .label-row::before,.label-row::after{content:'';flex:1;height:3px;background:${color}}

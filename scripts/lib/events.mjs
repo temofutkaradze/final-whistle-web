@@ -29,6 +29,8 @@ function esc(s) {
 
 function abbreviate(fullName) {
     const name = String(fullName ?? '').trim();
+    if (norm(name) === 'dani olmo carvajal') return 'D. Olmo';
+    if (['raphinha dias belloli', 'raphael dias belloli', 'r. dias belloli'].includes(norm(name))) return 'Raphinha';
     const parts = name.split(/\s+/);
     if (parts.length < 2) return name;
     return `${Array.from(parts[0])[0]}. ${parts.slice(1).join(' ')}`;

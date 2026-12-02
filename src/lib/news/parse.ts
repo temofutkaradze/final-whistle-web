@@ -89,7 +89,7 @@ export const HELP =
   'How it works:\n' +
   '1) Send the BACKGROUND image (as a file or HD photo).\n' +
   '2) Circle post only: send the CIRCLE image next.\n' +
-  '3) Send the text:  Author | quote with *yellow words*\n' +
+  '3) Send the text:  Author | quote with *yellow words* or ^red words^\n' +
   '    Circle posts: start with L: (left) or R: (right), e.g.  R: Author | quote\n' +
   'Optional: [c:50,25,1.3] circle crop, [b:50,40,1] background crop, || Instagram caption\n' +
   '/cancel clears the saved images.';

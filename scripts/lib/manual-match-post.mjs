@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {approvedMatchUser} from './match-pairing.mjs';
 import {buildEventsHtml} from './events.mjs';
 import {createMatchReceiptLease} from './match-receipts.mjs';
+import {DELAY_MINUTES} from './config.mjs';
 
 // Manual deliveries intentionally never update automatic status, attempts, sentAt or dispatch fences.
 export async function regenerateAssignedMatches({prisma,userId,backgroundPath,fixtureId,scope,tg,renderPost,brandLookFields,cleanupMatchArtifacts=async()=>{},cleanupMatchHtml=async()=>{},receiptLeaseFactory=createMatchReceiptLease,isActive=()=>true}) {
@@ -51,4 +52,65 @@ export async function regenerateAssignedMatches({prisma,userId,backgroundPath,fi
   }
   }finally{await receiptLease?.close();}
   return result;
+}
+
+const LIVE_STATUS_MAX_AGE_MS=3*60_000;
+
+// An on-demand live result uses the worker's latest persisted score/clock and a
+// fresh events response. It never changes the automatic live/final delivery state.
+export function isCurrentLivePhotoAvailable(match,now=Date.now()){
+  const kickoff=new Date(match?.kickoff).getTime(),checked=new Date(match?.lastCheckedAt).getTime();
+  return Number.isFinite(kickoff)&&kickoff+DELAY_MINUTES*60_000<=now&&
+    Number.isFinite(checked)&&checked<=now&&now-checked<=LIVE_STATUS_MAX_AGE_MS&&
+    ['2H','ET'].includes(match?.statusShort)&&Number.isInteger(match?.elapsedMinutes)&&match.elapsedMinutes>=0&&
+    Number.isInteger(match?.homeScore)&&match.homeScore>=0&&Number.isInteger(match?.awayScore)&&match.awayScore>=0;
+}
+
+export async function sendRequestedLiveMatch({prisma,userId,fixtureId,scope,tg,renderPost,brandLookFields,fetchEvents,downloadBackground,fileExists,defaultBackground,requireAssignedBackground=false,cleanupMatchArtifacts=async()=>{},cleanupMatchHtml=async()=>{},isActive=()=>true,now=Date.now}){
+  const selection=await prisma.selection.findFirst({where:{userId,fixtureId,status:'SELECTED'},include:{match:true}});
+  if(!selection?.match)return {reason:'not-selected'};
+  const match=selection.match,t=now();
+  if(!isCurrentLivePhotoAvailable(match,t))return {reason:'not-ready'};
+  const approved=await approvedMatchUser(prisma,userId,scope);
+  if(!isActive()||!approved)return {reason:'revoked'};
+
+  let background;
+  if(requireAssignedBackground){
+    if(!selection.backgroundPath||!await fileExists(selection.backgroundPath))return {reason:'no-background'};
+    background={background_path:selection.backgroundPath};
+  }
+  const rawEvents=await fetchEvents(fixtureId);
+  const elapsed=match.elapsedMinutes,extra=Number.isInteger(match.extraMinutes)&&match.extraMinutes>0?match.extraMinutes:0;
+  const events=(Array.isArray(rawEvents)?rawEvents:[]).filter(ev=>{
+    const minute=ev?.time?.elapsed,added=Number.isInteger(ev?.time?.extra)&&ev.time.extra>0?ev.time.extra:0;
+    return Number.isInteger(minute)&&(minute<elapsed||(minute===elapsed&&added<=extra));
+  });
+  const brand=await prisma.brand.findFirst({where:{userId},orderBy:{createdAt:'desc'}});
+  let custom={};
+  if(brand?.templateRef?.startsWith('custom:')){
+    const template=await prisma.template.findFirst({where:{id:brand.templateRef.slice(7),userId},select:{html:true}});
+    custom=template?{template:'classic',template_html:template.html}:{template:'classic'};
+  }
+  if(!background){
+    if(selection.backgroundPath&&await fileExists(selection.backgroundPath))background={background_path:selection.backgroundPath};
+    else if(brand?.backgroundPath&&await fileExists(brand.backgroundPath))background={background_path:brand.backgroundPath};
+    else if(brand?.backgroundUrl){
+      try{const path=await downloadBackground(brand.id,brand.backgroundUrl);if(path)background={background_path:path};}catch{}
+    }
+  }
+  background??={background_data_uri:defaultBackground};
+  const payload={fixture_id:`manual_live_${fixtureId}_${randomUUID()}`,...await brandLookFields(brand),...custom,...background,
+    league_id:match.leagueId,league_logo:match.leagueLogo,home_team_id:match.homeTeamId,away_team_id:match.awayTeamId,
+    home_logo:match.homeLogo,away_logo:match.awayLogo,home_team:match.homeTeam,away_team:match.awayTeam,
+    home_score:match.homeScore,away_score:match.awayScore,
+    ...buildEventsHtml(events,{home_team_id:match.homeTeamId,away_team_id:match.awayTeamId,home_team:match.homeTeam,away_team:match.awayTeam,home_score:match.homeScore,away_score:match.awayScore})};
+  const image=await renderPost(payload,{userId,owner:approved.accessVersion===undefined});
+  await cleanupMatchHtml(image).catch(()=>{});
+  if(!isActive()||!await approvedMatchUser(prisma,userId,scope))return {reason:'revoked'};
+  const minute=String(elapsed)+(extra?`+${extra}`:'');
+  await tg.sendDocument(scope.identity.chatId,image,`Current Result (${minute}') — ${match.homeTeam} ${match.homeScore}-${match.awayScore} ${match.awayTeam}`,undefined,{beforeDispatch:async()=>{
+    if(!isActive()||!await approvedMatchUser(prisma,userId,scope))throw Object.assign(Error('Match access revoked'),{deliveryNotAttempted:true});
+  }});
+  await cleanupMatchArtifacts(image).catch(()=>{});
+  return {sent:true,elapsed,extra};
 }

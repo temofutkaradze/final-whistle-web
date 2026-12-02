@@ -1,17 +1,18 @@
 import type {Job} from './parse.ts';
+import {highlightNewsText} from './text-highlights.ts';
 const esc=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 // Use the original condensed Anton letterforms in both caption layouts.
 const breakingLettering=`<svg viewBox="0 0 820 166" preserveAspectRatio="none" role="img" aria-label="BREAKING"><text id="breaking-word" fill="#ffffff" font-family="Anton" font-size="180" font-weight="400">BREAKING</text></svg>`;
 export function buildBreakingHtml(job:Job,background:string,fonts:string){
   if(typeof job.breakingText!=='boolean'||typeof job.quote!=='string'||job.quote.length>600)throw Error('Invalid Breaking text');
-  const text=job.quote.split('*').map((p,i)=>i%2?`<span class="yellow">${esc(p)}</span>`:esc(p)).join('');
+  const text=highlightNewsText(job.quote,esc);
   return `<!doctype html><html><head><meta charset="utf-8"><style>${fonts}
 *{box-sizing:border-box;margin:0;padding:0}html,body{width:2160px;height:2700px;overflow:hidden;background:#080a10}
 .post{width:1080px;height:1350px;transform:scale(2);transform-origin:0 0;position:relative;overflow:hidden}
 #background{position:absolute;max-width:none}.shade{position:absolute;inset:0;background:linear-gradient(to bottom,transparent 40%,rgba(0,0,0,.15) 52%,rgba(8,10,16,.7) 72%,#080a10 100%)}
 .breaking-frame{position:absolute;left:76px;right:76px;${job.breakingText?'top:924px':'bottom:60px'};height:224px;border:3px solid #e52d32;padding:14px 20px;background:rgba(5,7,12,.2)}
 .breaking-frame svg{display:block;width:100%;height:100%}
-.breaking-summary{position:absolute;top:1184px;left:90px;right:90px;text-align:center;white-space:pre-wrap;text-wrap:balance;overflow-wrap:anywhere;color:#fff;font:800 42px/1.18 Montserrat,Arial,sans-serif;text-transform:uppercase}.yellow{color:#ffff00}
+.breaking-summary{position:absolute;top:1184px;left:90px;right:90px;text-align:center;white-space:pre-wrap;text-wrap:balance;overflow-wrap:anywhere;color:#fff;font:800 42px/1.18 Montserrat,Arial,sans-serif;text-transform:uppercase}.yellow{color:#ffff00}.red{color:#e52d32}
 </style></head><body><div class="post"><img id="background" src="${background}"><div class="shade"></div><div class="breaking-frame">${breakingLettering}</div>${job.breakingText?`<div class="breaking-summary">${text}</div>`:''}</div>
 <script>
 const bg=document.getElementById('background');

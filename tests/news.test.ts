@@ -67,6 +67,11 @@ describe('News quote typography fitting',()=>{
     expect(html).not.toContain('fs>84');
     expect(html).toContain('<span class="y">SHORT QUOTE</span>');
   });
+
+  it('keeps single-star yellow and renders caret-delimited red words in the original quote layout',()=>{
+    const html=buildHtml(buildOriginalJob('AUTHOR | A *yellow* and ^red^ quote',false),Buffer.from('background'),null,()=> 'data:image/png;base64,AA==');
+    expect(html).toContain('<span class="y">yellow</span>');expect(html).toContain('<span class="r">red</span>');expect(html).toContain('.r{color:#e52d32}');
+  });
 });
 
 describe('News bot integration with mocked Telegram and persistence',()=>{
@@ -117,7 +122,7 @@ describe('News bot integration with mocked Telegram and persistence',()=>{
   it('Quotes button resumes the complete original circle, author, crop, caption and styling workflow',async()=>{
     const f=fixture();await f.handle(f.update(1,photo));
     expect(f.tg.sendMessage.mock.calls[0]).toMatchObject(['42',expect.any(String),{reply_markup:{keyboard:expect.arrayContaining([[{text:'Quotes'}]])}}]);
-    await f.handle(f.update(2,{text:'Quotes'}));expect(f.settings.pending).toMatchObject({background:'background',circle:null});expect(f.render).not.toHaveBeenCalled();
+    await f.handle(f.update(2,{text:'Quotes'}));expect(f.settings.pending).toMatchObject({background:'background',circle:null});expect(f.tg.sendMessage.mock.calls.at(-1)?.[1]).toContain('*words* for yellow, ^words^ for red');expect(f.render).not.toHaveBeenCalled();
     await f.handle(f.update(3,{document:{file_id:'circle-original',mime_type:'image/png'}}));
     await f.handle(f.update(4,{text:'R: Original Author | A *yellow* quote [b:40,55,1.2] [c:60,20,1.3] || Original caption'}));
     await f.handle(f.update(5,{text:'No'}));
@@ -146,7 +151,7 @@ describe('News bot integration with mocked Telegram and persistence',()=>{
     expect(f.tg.sendMessage.mock.calls.at(-1)?.[1]).toBe('Enter the bottom offset in pixels. Default: 128 px. Higher values move the headline upward.');
     expect((f.tg.sendMessage.mock.calls.at(-1)?.[2] as any).reply_markup.keyboard[0]).toEqual([{text:'Default (128 px)'}]);
     await f.handle(f.update(4,{text:'Default (128 px)'}));
-    expect(f.tg.sendMessage.mock.calls.at(-1)?.[1]).toBe('Send your headline in one message. Use a new line wherever you want a new line in the image. On desktop, use Shift+Enter to insert a line break without sending the message.');
+    expect(f.tg.sendMessage.mock.calls.at(-1)?.[1]).toBe('Send your headline in one message. Use a new line wherever you want a new line in the image. Use *words* for yellow and ^words^ for red. On desktop, use Shift+Enter to insert a line break without sending the message.');
     const headline='CHELSEA REPORTEDLY TARGET\nALEX SCOTT FOR JANUARY';
     await f.handle(f.update(5,{text:headline}));expect(f.render).not.toHaveBeenCalled();
     await f.handle(f.update(6,{text:'No'}));

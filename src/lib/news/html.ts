@@ -7,6 +7,7 @@ import { DEFAULT_NEWS_STYLE, normalizeNewsStyle } from './parse.ts';
 import { readFileSync } from 'node:fs';
 import {buildEditorialHtml} from './editorial-html.ts';
 import {buildBreakingHtml} from './breaking-html.ts';
+import {highlightNewsText} from './text-highlights.ts';
 
 export const bundledFonts = ([['League Gothic','leaguegothic',400],['Anton','anton',400],['Montserrat','montserrat',800]] as const)
   .map(([family,file,weight]) => `@font-face{font-family:'${family}';font-style:normal;font-weight:${weight};src:url(data:font/ttf;base64,${readFileSync(new URL(`../../../render/fonts/${file}.ttf`,import.meta.url)).toString('base64')}) format('truetype');}`)
@@ -31,14 +32,13 @@ export function buildHtml(job: Job, bgBuf: Buffer, circleBuf: Buffer | null, ima
   };
   const circle = meta.layout !== 'single' && meta.layout !== 'breaking' && circleBuf ? imageSource(circleBuf) : null;
 
-  const parts = meta.quote.split('*');
-  const quoteHtml = parts.map((p, i) => (i % 2 ? '<span class="y">' + esc(p) + '</span>' : esc(p))).join('');
+  const quoteHtml = highlightNewsText(meta.quote,esc,'y','r');
   const side = meta.layout === 'left' ? `left:${style.circleInset}px` : `left:${Math.max(0,1080 - style.circleSize - style.circleInset)}px`;
   // Built-in defaults get the headline-only treatment; saved customized BREAKING designs keep their styling.
   const builtInBreaking = meta.layout === 'breaking' && Object.entries(DEFAULT_NEWS_STYLE).every(([key,value]) => style[key as keyof typeof style] === value);
   const breakingHtml =
     meta.layout === 'breaking'
-      ? '<div class="breaking-bottom' + (builtInBreaking ? ' breaking-headline' : '') + '"><div class="breaking-frame"><span>BREAKING</span></div>' + (builtInBreaking ? '' : '<div class="breaking-summary">' + esc(meta.quote) + '</div>') + '</div>'
+      ? '<div class="breaking-bottom' + (builtInBreaking ? ' breaking-headline' : '') + '"><div class="breaking-frame"><span>BREAKING</span></div>' + (builtInBreaking ? '' : '<div class="breaking-summary">' + highlightNewsText(meta.quote,esc,'y','r') + '</div>') + '</div>'
       : '';
   const circleHtml = circle ? '<div class="circle" style="' + side + ';top:' + style.circleTop + 'px;width:' + style.circleSize + 'px;height:' + style.circleSize + 'px"><img id="ci" src="' + circle + '"></div>' : '';
 
@@ -60,7 +60,7 @@ html,body{width:2160px;height:2700px;overflow:hidden;background:#080a10}
 .rule .quote-mark{display:block;margin:0 12px;height:65px;line-height:88px;font-family:Arial,sans-serif;font-size:112px;font-weight:900;color:${style.accent};letter-spacing:-14px;padding-right:14px}
 .quote-mark>span{display:block;position:relative;transform:scale(.74);transform-origin:center top}
 #q{position:relative;top:${style.textTop}px;font-family:'${font}',Anton,Impact,'Arial Narrow',sans-serif;font-size:${style.textSize}px;line-height:${style.lineHeight};${style.letterSpacing?`letter-spacing:${style.letterSpacing}px;`:''}-webkit-text-stroke:1.5px;text-align:${style.align};color:${style.textColor};text-transform:uppercase;text-wrap:balance;overflow-wrap:anywhere;width:100%}
-.y{color:${style.accent}}
+.y{color:${style.accent}}.r{color:#e52d32}
 .breaking-bottom{position:absolute;left:${Math.max(20,style.textInset-6)}px;right:${Math.max(20,style.textInset-6)}px;bottom:${style.textBottom+26}px;display:flex;flex-direction:column;align-items:center;${style.textTop!==-35?`transform:translateY(${style.textTop+35}px)`:''}}
 .breaking-frame{width:100%;border:2px solid #e52d32;padding:10px 12px 8px;text-align:center;background:rgba(5,7,12,.42)}
 .breaking-frame span{display:block;color:#fff;font-family:Anton,Impact,'Arial Narrow',sans-serif;font-size:118px;line-height:1.12;letter-spacing:2px;white-space:nowrap}

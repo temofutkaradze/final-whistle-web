@@ -26,7 +26,7 @@ describe("the bot and the worker are connected to the right functions", () => {
 
   it("the worker hands the worker core everything it needs", () => {
     const source = readFileSync(join(ROOT, "scripts/worker.mjs"), "utf8");
-    for (const dep of ["prisma", "football", "buildEventsHtml", "renderPost", "brandLookFields", "pickBackground", "telegramForUser", "unlink", "localDate", "config"]) {
+    for (const dep of ["prisma", "football", "buildEventsHtml", "renderPost", "brandLookFields", "pickBackground", "telegramForUser", "cleanupMatchArtifacts", "cleanupMatchHtml", "storageMaintenance", "localDate", "config"]) {
       expect(source, dep).toMatch(new RegExp(`createWorkerCore\\(\\{[\\s\\S]*\\b${dep}\\b[\\s\\S]*\\}\\)`));
     }
     const football = source.match(/football:\s*\{([^}]*)\}/)?.[1] ?? "";
