@@ -30,6 +30,11 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Types (site and tests)
         run: npm run typecheck
+      - name: Show Chromium launch error
+        run: node -e "require('playwright').chromium.launch({chromiumSandbox:true}).then(b=>b.close()).catch(e=>{console.error(e.message);process.exit(1)})"
+        continue-on-error: true
+      - name: Allow Chromium sandbox on the Ubuntu runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Tests
         run: npm test
       - name: Production build
