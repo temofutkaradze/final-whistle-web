@@ -142,6 +142,12 @@ export async function refreshStatuses(date, trackedMatches) {
 // Events: 1 request per finished match, stored once (same as the n8n "Get Match Events").
 // ---------------------------------------------------------------------------
 
+// One fixture with its current score, clock and events (1 API request), nothing saved.
+export async function fetchFixture(fixtureId) {
+  const [fixture] = await apiGet("fixtures", { id: fixtureId });
+  return fixture ?? null;
+}
+
 // Download the events (1 API request) without saving them. The worker decides whether they are good enough to keep.
 export function fetchEvents(fixtureId) {
   return apiGet("fixtures/events", { fixture: fixtureId });

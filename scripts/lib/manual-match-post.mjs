@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {approvedMatchUser} from './match-pairing.mjs';
 import {buildEventsHtml} from './events.mjs';
 import {createMatchReceiptLease} from './match-receipts.mjs';
-import {DELAY_MINUTES} from './config.mjs';
+import {DEAD,DELAY_MINUTES,FINISHED} from './config.mjs';
 
 // Manual deliveries intentionally never update automatic status, attempts, sentAt or dispatch fences.
 export async function regenerateAssignedMatches({prisma,userId,backgroundPath,fixtureId,scope,tg,renderPost,brandLookFields,cleanupMatchArtifacts=async()=>{},cleanupMatchHtml=async()=>{},receiptLeaseFactory=createMatchReceiptLease,isActive=()=>true}) {
@@ -66,11 +66,20 @@ export function isCurrentLivePhotoAvailable(match,now=Date.now()){
     Number.isInteger(match?.homeScore)&&match.homeScore>=0&&Number.isInteger(match?.awayScore)&&match.awayScore>=0;
 }
 
-export async function sendRequestedLiveMatch({prisma,userId,fixtureId,scope,tg,renderPost,brandLookFields,fetchEvents,downloadBackground,fileExists,defaultBackground,requireAssignedBackground=false,cleanupMatchArtifacts=async()=>{},cleanupMatchHtml=async()=>{},isActive=()=>true,now=Date.now}){
+const IN_PLAY=new Set(['1H','HT','2H','ET','BT','P','LIVE','INT','SUSP']);
+
+// Kicked off, but the worker has not started checking it yet, so nothing stored is current.
+export function isBeforeFirstCheck(match,now=Date.now()){
+  const kickoff=new Date(match?.kickoff).getTime();
+  return Number.isFinite(kickoff)&&kickoff<=now&&now<kickoff+DELAY_MINUTES*60_000&&!DEAD.has(match?.statusShort);
+}
+
+export async function sendRequestedLiveMatch({prisma,userId,fixtureId,scope,tg,renderPost,brandLookFields,fetchEvents,fetchFixture,downloadBackground,fileExists,defaultBackground,requireAssignedBackground=false,cleanupMatchArtifacts=async()=>{},cleanupMatchHtml=async()=>{},isActive=()=>true,now=Date.now}){
   const selection=await prisma.selection.findFirst({where:{userId,fixtureId,status:'SELECTED'},include:{match:true}});
   if(!selection?.match)return {reason:'not-selected'};
-  const match=selection.match,t=now();
-  if(!isCurrentLivePhotoAvailable(match,t))return {reason:'not-ready'};
+  let match=selection.match;
+  const t=now(),early=requireAssignedBackground&&isBeforeFirstCheck(match,t);
+  if(!early&&!isCurrentLivePhotoAvailable(match,t))return {reason:'not-ready'};
   const approved=await approvedMatchUser(prisma,userId,scope);
   if(!isActive()||!approved)return {reason:'revoked'};
 
@@ -79,9 +88,18 @@ export async function sendRequestedLiveMatch({prisma,userId,fixtureId,scope,tg,r
     if(!selection.backgroundPath||!await fileExists(selection.backgroundPath))return {reason:'no-background'};
     background={background_path:selection.backgroundPath};
   }
-  const rawEvents=await fetchEvents(fixtureId);
+  let rawEvents;
+  if(early){
+    // The result is used for this photo only; the automatic worker state stays untouched.
+    const fixture=await fetchFixture(fixtureId),status=fixture?.fixture?.status,goals=fixture?.goals;
+    if(!(IN_PLAY.has(status?.short)||FINISHED.has(status?.short))||!Number.isInteger(status.elapsed)||
+      !Number.isInteger(goals?.home)||!Number.isInteger(goals?.away))return {reason:'not-live'};
+    match={...match,homeScore:goals.home,awayScore:goals.away,elapsedMinutes:status.elapsed,extraMinutes:status.extra};
+    rawEvents=Array.isArray(fixture.events)?fixture.events:await fetchEvents(fixtureId);
+  }else rawEvents=await fetchEvents(fixtureId);
   const elapsed=match.elapsedMinutes,extra=Number.isInteger(match.extraMinutes)&&match.extraMinutes>0?match.extraMinutes:0;
   const events=(Array.isArray(rawEvents)?rawEvents:[]).filter(ev=>{
+    if(early)return true;
     const minute=ev?.time?.elapsed,added=Number.isInteger(ev?.time?.extra)&&ev.time.extra>0?ev.time.extra:0;
     return Number.isInteger(minute)&&(minute<elapsed||(minute===elapsed&&added<=extra));
   });

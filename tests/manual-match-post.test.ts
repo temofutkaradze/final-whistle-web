@@ -102,4 +102,19 @@ describe('on-demand current live match photo',()=>{
     defaultBackground:'data:image/png;base64,AA==',requireAssignedBackground:true});
   expect(result).toEqual({reason:'no-background'});expect(fetchEvents).not.toHaveBeenCalled();expect(f.renderPost).not.toHaveBeenCalled();
  });
+ it('get photo before 107 minutes uses one fixture request and saves nothing',async()=>{
+  const f=setup(),now=Date.now(),selection=f.db.tables.selection[0];selection.status='SELECTED';
+  Object.assign(f.db.tables.match[0],{kickoff:new Date(now-30*60_000),statusShort:'NS',homeScore:null,awayScore:null});
+  const before=structuredClone(f.db.tables.match[0]),fetchEvents=vi.fn();
+  const fetchFixture=vi.fn(async()=>({fixture:{status:{short:'1H',elapsed:30,extra:null}},goals:{home:1,away:0},
+    events:[{type:'Goal',detail:'Normal Goal',comments:null,time:{elapsed:12,extra:null},player:{id:7,name:'Dani Olmo Carvajal'},team:{id:26,name:'A'}}]}));
+  const args={prisma:f.db.prisma,userId:'u1',fixtureId:1,scope:{botId:'1',connectionToken:'test',identity:{chatId:'101',telegramUserId:'101'}},
+    tg:f.tg,renderPost:f.renderPost,brandLookFields:async()=>({}),fetchEvents,fetchFixture,downloadBackground:vi.fn(),fileExists:async()=>true,
+    defaultBackground:'data:image/png;base64,AA==',requireAssignedBackground:true,now:()=>now};
+  expect(await sendRequestedLiveMatch(args)).toMatchObject({sent:true,elapsed:30});
+  expect(fetchFixture).toHaveBeenCalledOnce();expect(fetchEvents).not.toHaveBeenCalled();
+  expect(f.renderPost.mock.calls[0][0]).toMatchObject({home_score:1,away_score:0});
+  expect(f.renderPost.mock.calls[0][0].home_events_html).toContain('D. Olmo');
+  expect(f.db.tables.match[0]).toEqual(before);
+ });
 });

@@ -24,9 +24,9 @@ for(const signal of ["SIGINT","SIGTERM"])process.on(signal,stop);
 import { makeTelegram, matchImageUpload } from "./lib/telegram.mjs";
 import { decryptSecret } from "./lib/crypto.mjs";
 import { BACKGROUND_DIR, DEFAULT_BACKGROUND, downloadBackground, fileExists, renderPost, brandLookFields } from "./lib/render.mjs";
-import {isCurrentLivePhotoAvailable,regenerateAssignedMatches,sendRequestedLiveMatch} from './lib/manual-match-post.mjs';
+import {isBeforeFirstCheck,isCurrentLivePhotoAvailable,regenerateAssignedMatches,sendRequestedLiveMatch} from './lib/manual-match-post.mjs';
 import {cleanupDeliveredMatchArtifacts,cleanupMatchHtmlAfterRender} from './lib/storage-maintenance.mjs';
-import { ensureDay, fetchEvents, formatKickoff, localDayRange } from "./lib/football.mjs";
+import { ensureDay, fetchEvents, fetchFixture, formatKickoff, localDayRange } from "./lib/football.mjs";
 import { listAvailableMatches, filterMatchList, matchVisibilityWhere } from "./lib/match-list.mjs";
 import { MAX_AGE_HOURS } from "./lib/config.mjs";
 import { runPoller, shouldRestart } from "./lib/poller.mjs";
@@ -115,17 +115,17 @@ async function sendCurrentPhotoMatches(ctx,chatId,user){
   const selections=await prisma.selection.findMany({where:{userId:user.id,status:'SELECTED'},include:{match:true},orderBy:{createdAt:'asc'}});
   const eligible=[];
   for(const selection of selections){
-    if(!selection.backgroundPath||!isCurrentLivePhotoAvailable(selection.match,now))continue;
+    if(!selection.backgroundPath||!(isBeforeFirstCheck(selection.match,now)||isCurrentLivePhotoAvailable(selection.match,now)))continue;
     if(await fileExists(selection.backgroundPath))eligible.push(selection);
   }
   if(!eligible.length){
-    await ctx.tg.sendMessage(chatId,'No selected live matches with a saved background are ready. This option appears after 107 minutes from kickoff while the match is live.');
+    await ctx.tg.sendMessage(chatId,'No selected live matches with a saved background are ready. A match appears here from kickoff while it is being played.');
     return;
   }
   if(!await findUser(ctx,chatId))return;
   const matches=eligible.slice(0,MAX_BUTTONS);
   await ctx.tg.sendMessage(chatId,'Choose a selected match for your current result photo:',{
-    reply_markup:{inline_keyboard:matches.map(({match})=>[{text:`${match.homeTeam} ${match.homeScore}-${match.awayScore} ${match.awayTeam} (${match.elapsedMinutes}')`,callback_data:`getphoto:${match.fixtureId}`}])},
+    reply_markup:{inline_keyboard:matches.map(({match})=>[{text:isBeforeFirstCheck(match,now)?`${match.homeTeam} - ${match.awayTeam}`:`${match.homeTeam} ${match.homeScore}-${match.awayScore} ${match.awayTeam} (${match.elapsedMinutes}')`,callback_data:`getphoto:${match.fixtureId}`}])},
   });
 }
 
@@ -227,12 +227,13 @@ async function handleCallback(ctx, cb) {
     try{
       const result=await sendRequestedLiveMatch({prisma,userId:user.id,fixtureId,
         scope:{botId:ctx.botId,connectionToken:ctx.connectionToken,memberVersion:ctx.memberVersion,identity:{chatId,telegramUserId:chatId}},
-        tg,renderPost,brandLookFields,fetchEvents,downloadBackground,fileExists,defaultBackground:DEFAULT_BACKGROUND,
+        tg,renderPost,brandLookFields,fetchEvents,fetchFixture,downloadBackground,fileExists,defaultBackground:DEFAULT_BACKGROUND,
         requireAssignedBackground:kind==='getphoto',
         cleanupMatchArtifacts:cleanupDeliveredMatchArtifacts,cleanupMatchHtml:cleanupMatchHtmlAfterRender,
         isActive:()=>!stopping&&Boolean(managerLock?.active())});
       if(result.reason==='not-selected')await tg.sendMessage(chatId,'Select this match first, then refresh /matches.');
       else if(result.reason==='not-ready')await tg.sendMessage(chatId,'A current photo is available after 107 minutes from kickoff while the match is live and its latest status is fresh. Refresh /matches and try again.');
+      else if(result.reason==='not-live')await tg.sendMessage(chatId,'No live score is available for this match right now. Please try again shortly.');
       else if(result.reason==='no-background')await tg.sendMessage(chatId,'The saved match background is no longer available. Send the photo again and assign it to this match.');
       else if(result.reason==='revoked')await tg.sendMessage(chatId,'Match access is no longer available.');
     }catch(error){
