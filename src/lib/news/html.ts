@@ -98,14 +98,17 @@ function fit(){
   // Keep the configured type size unless the complete quote/attribution block
   // would enter the upper photo area. Long copy wraps to more lines first.
   while(fs>40&&!quoteFits()){fs-=1;q.style.fontSize=fs+'px';}
-  // Prefer two wide lines: a slightly smaller, wider quote reads better than a narrow stack.
-  // Long copy that cannot reach two lines keeps the layout chosen above.
+  // Quotes of three or more lines use nearly the full width: two lines when a slightly smaller
+  // size allows it, otherwise one line fewer than before.
   function lines(){return Math.round(q.offsetHeight/parseFloat(getComputedStyle(q).lineHeight));}
+  function shrinkTo(count,floor){while(fs>floor&&(lines()>count||!quoteFits())){fs-=1;q.style.fontSize=fs+'px';}return lines()<=count&&quoteFits();}
   if(lines()>2){
-    var kept=fs,floor=Math.max(40,Math.ceil(${style.textSize}*0.75));
-    q.style.width='${1080-2*Math.min(style.textInset,45)}px';
-    while(fs>floor&&(lines()>2||!quoteFits())){fs-=1;q.style.fontSize=fs+'px';}
-    if(lines()>2||!quoteFits()){q.style.width='';fs=kept;q.style.fontSize=fs+'px';}
+    var kept=fs,before=lines();
+    q.style.width='${1080-2*Math.min(style.textInset,30)}px';
+    if(!shrinkTo(2,Math.max(40,Math.ceil(${style.textSize}*0.75)))){
+      fs=kept;q.style.fontSize=fs+'px';
+      if(!shrinkTo(before-1,Math.max(40,Math.ceil(kept*0.85)))){fs=kept;q.style.fontSize=fs+'px';}
+    }
   }
   var br=document.querySelector('.breaking-frame span'),bs=document.querySelector('.breaking-summary');
   if(br){var bf=${builtInBreaking ? 230 : 118};while(bf>64&&br.scrollWidth>br.clientWidth){bf-=2;br.style.fontSize=bf+'px';}}
