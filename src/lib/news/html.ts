@@ -19,7 +19,22 @@ const triple = (t: number[], d: number[]) => d.map((fallback,index)=>t?.[index]=
 const sniff = (b: Buffer) => (b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b[0] === 0x52 && b[1] === 0x49 ? 'image/webp' : 'image/jpeg');
 const dataUri = (b: Buffer) => `data:${sniff(b)};base64,${b.toString('base64')}`;
 
+// Emoji are drawn with the bundled Noto font, not the operating system's. The font is large, so it is
+// added only to posts that contain emoji, and embedded once for all three bundled families.
+const emojiPattern = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{231A}-\u{23FF}]/u;
+let emojiFont: string | undefined;
+function emojiScript(): string {
+  emojiFont ??= readFileSync(new URL('../../../render/fonts/notocoloremoji.ttf',import.meta.url)).toString('base64');
+  return `<script>(function(){var data=Uint8Array.from(atob('${emojiFont}'),function(c){return c.charCodeAt(0);});
+[['League Gothic','400'],['Anton','400'],['Montserrat','800']].forEach(function(f){var face=new FontFace(f[0],data,{weight:f[1],unicodeRange:'U+200D,U+FE0F,U+231A-23FF,U+2600-27BF,U+2B00-2BFF,U+1F000-1FAFF,U+E0020-E007F'});document.fonts.add(face);});})();</script>`;
+}
+
 export function buildHtml(job: Job, bgBuf: Buffer, circleBuf: Buffer | null, imageSource:(bytes:Buffer)=>string=dataUri): string {
+  const html = buildPost(job, bgBuf, circleBuf, imageSource);
+  return emojiPattern.test(JSON.stringify(job)) ? html.replace('<meta charset="utf-8">', (meta) => meta + emojiScript()) : html;
+}
+
+function buildPost(job: Job, bgBuf: Buffer, circleBuf: Buffer | null, imageSource:(bytes:Buffer)=>string): string {
   if(job.layout==='breaking'&&typeof job.breakingText==='boolean')return buildBreakingHtml(job,imageSource(bgBuf),bundledFonts);
   if(job.editorial)return buildEditorialHtml(job,imageSource(bgBuf),bundledFonts);
   const style = normalizeNewsStyle(job.style);
